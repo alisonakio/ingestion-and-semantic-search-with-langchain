@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,6 +14,9 @@ load_dotenv()
 PDF_PATH = os.getenv("PDF_PATH") or str(Path(__file__).resolve().parent.parent / "document.pdf")
 
 
+BATCH = 10
+
+
 def ingest_pdf():
     docs = PyPDFLoader(PDF_PATH).load()
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
@@ -21,14 +25,25 @@ def ingest_pdf():
         raise RuntimeError(f"Nenhum texto extraído de {PDF_PATH} (PDF escaneado/sem texto?).")
 
     # pre_delete_collection: reexecutar a ingestão substitui os dados (não duplica).
-    PGVector.from_documents(
-        chunks,
-        get_embeddings(),
+    store = PGVector(
+        embeddings=get_embeddings(),
         collection_name=_require("PG_VECTOR_COLLECTION_NAME"),
         connection=_require("DATABASE_URL"),
         use_jsonb=True,
         pre_delete_collection=True,
     )
+    # Lotes pequenos + espera em caso de erro (ex.: 429 do plano gratuito do Gemini).
+    for i in range(0, len(chunks), BATCH):
+        for attempt in range(3):
+            try:
+                store.add_documents(chunks[i : i + BATCH])
+                break
+            except Exception as e:
+                if attempt == 2:
+                    raise
+                print(f"Erro no lote {i // BATCH + 1} ({type(e).__name__}); aguardando 60s...")
+                time.sleep(60)
+        print(f"  {min(i + BATCH, len(chunks))}/{len(chunks)} chunks")
     print(f"{len(docs)} páginas -> {len(chunks)} chunks gravados no banco.")
 
 
