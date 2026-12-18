@@ -1,5 +1,98 @@
 # Ingestão e Busca Semântica com LangChain e Postgres
 
+Lê `document.pdf`, grava os embeddings no PostgreSQL (pgVector) e responde perguntas no terminal usando **apenas** o conteúdo do PDF.
+
+## Como executar
+
+### Pré-requisitos
+
+- Python **3.11 ou superior** (testado com 3.13). O `requirements.txt` não instala no Python 3.9.
+- Docker e Docker Compose (no macOS, o Colima também serve: `colima start`).
+- Uma API key da **OpenAI** ou do **Google (Gemini)**.
+
+### Passo a passo
+
+**1. Clone o repositório**
+
+```bash
+git clone https://github.com/alisonakio/ingestion-and-semantic-search-with-langchain.git
+cd ingestion-and-semantic-search-with-langchain
+```
+
+**2. Crie o ambiente virtual e instale as dependências**
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+**3. Configure o `.env`**
+
+```bash
+cp .env.example .env
+```
+
+Edite o `.env` (e **não** o `.env.example`, que é versionado):
+
+- defina `LLM_PROVIDER` como `openai` ou `google`;
+- preencha a API key do provedor escolhido (`OPENAI_API_KEY` ou `GOOGLE_API_KEY`).
+
+O `.env` já está no `.gitignore`. Nunca faça commit dele.
+
+**4. Suba o banco (PostgreSQL + pgVector)**
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+O serviço `postgres_rag` deve aparecer como `healthy`. O container `bootstrap_vector_ext` sai com status `Exited (0)` depois de criar a extensão `vector`. É o esperado.
+
+**5. Ingira o PDF**
+
+```bash
+python src/ingest.py
+```
+
+Saída esperada ao final: `34 páginas -> 67 chunks gravados no banco.` Os chunks são gravados em lotes. Com o plano gratuito do Gemini isso leva cerca de 1 minuto. A mensagem `Collection not found` na primeira execução é normal. Rodar a ingestão de novo substitui os dados, sem duplicar.
+
+**6. Converse com o documento**
+
+```bash
+python src/chat.py
+```
+
+```
+Faça sua pergunta (digite 'sair' para encerrar):
+
+PERGUNTA: Qual o faturamento da empresa Alfa Energia S.A.?
+RESPOSTA: R$ 722.875.391,46
+
+PERGUNTA: Quantos clientes temos em 2024?
+RESPOSTA: Não tenho informações necessárias para responder sua pergunta.
+```
+
+Digite `sair` (ou Ctrl+D) para encerrar.
+
+**7. Ao terminar**
+
+```bash
+docker compose down        # para o banco e mantém os dados
+docker compose down -v     # para o banco e apaga os dados
+```
+
+### Problemas comuns
+
+| Sintoma | Causa e solução |
+|---|---|
+| `429 ... Free Tier` (Gemini) | Limite de tokens por minuto do plano gratuito. A ingestão já espera e tenta de novo. Se persistir, aguarde 1 a 2 minutos e rode de novo. |
+| `insufficient_quota` / `credit_balance_exhausted` (OpenAI) | A conta não tem créditos. Adicione créditos ou use `LLM_PROVIDER=google`. |
+| `Variável de ambiente ... não definida` | Falta preencher a variável no `.env`. |
+| `404 ... model ... no longer available` | O modelo foi descontinuado. Consulte a documentação do provedor e ajuste `*_LLM_MODEL` ou `*_EMBEDDING_MODEL` no `.env`. |
+| Trocou o modelo de embeddings (ou o provedor) | Modelos diferentes geram vetores de dimensões diferentes. Comece do zero: `docker compose down -v`, `docker compose up -d` e `python src/ingest.py`. |
+| `AttributeError: ... POLLER` ao fechar o chat | Ruído de encerramento do grpcio (Gemini). Não afeta as respostas. |
+
 ## Objetivo
 
 Você deve entregar um software capaz de:
@@ -163,44 +256,6 @@ Lê `document.pdf`, grava os embeddings no PostgreSQL (pgVector) e responde perg
 - `src/ingest.py`: PDF → chunks (1000 caracteres, overlap 150) → embeddings → pgVector. Reexecutar substitui a collection (não duplica).
 - `src/search.py`: vetoriza a pergunta, busca os 10 chunks mais próximos (`k=10`), monta o prompt e chama a LLM.
 - `src/chat.py`: chat no terminal.
-
-## Pré-requisitos
-
-- Python 3.11+ (testado com 3.13), Docker + Docker Compose
-- API key da OpenAI **ou** do Google (Gemini)
-
-## Como executar
-
-```bash
-# 1. Ambiente virtual e dependências
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-
-# 2. Configuração: copie e preencha a API key do provedor escolhido
-cp .env.example .env
-
-# 3. Banco de dados (Postgres + pgVector)
-docker compose up -d
-
-# 4. Ingestão do PDF
-python src/ingest.py
-
-# 5. Chat
-python src/chat.py
-```
-
-Exemplo:
-
-```
-PERGUNTA: Qual o faturamento da Empresa SuperTechIABrazil?
-RESPOSTA: O faturamento foi de 10 milhões de reais.
-
-PERGUNTA: Quantos clientes temos em 2024?
-RESPOSTA: Não tenho informações necessárias para responder sua pergunta.
-```
-
-Digite `sair` (ou Ctrl+D) para encerrar.
 
 ## Configuração (`.env`)
 
